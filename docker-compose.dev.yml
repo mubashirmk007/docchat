@@ -1,0 +1,23 @@
+# Local development: only the database, reachable from this machine (127.0.0.1) only.
+# Usage: docker compose -f docker-compose.dev.yml up -d
+name: docchat-dev
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_PASSWORD: postgres-admin-change-me
+      APP_DB_PASSWORD: docchat-app-change-me
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./docker/db-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d docchat"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  db:

@@ -15,14 +15,15 @@ No key? Set `LLM_PROVIDER=mock` in `.env`. Everything works end to end with dete
 
 Only the web container is published. The API and database are reachable only inside the compose network.
 
-### Local development
+### Local development (app runs on your machine, database in Docker)
+
+Needs Node 20+ and Docker.
 
 ```bash
-docker compose up -d db                     # or any Postgres 16 with pgvector
+docker compose -f docker-compose.dev.yml up -d   # Postgres + pgvector on 127.0.0.1:5432
 npm install
-cp .env.example apps/api/.env               # set DATABASE_URL, OPENAI_API_KEY
-npm run dev                                 # api :4000, web :3000
-npm test                                    # API test suite (needs a test DB, see below)
+cp apps/api/.env.example apps/api/.env           # add OPENAI_API_KEY, or set LLM_PROVIDER=mock
+npm run dev                                      # api :4000, web :3000
 ```
 
 Tests run against a real Postgres as a non-superuser role, because row level security is part of what they prove:
