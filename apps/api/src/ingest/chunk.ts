@@ -42,13 +42,14 @@ export function chunkLines(input: Line[]): Chunk[] {
   const flush = () => {
     if (!cur.length) return;
     const pages = cur.map((l) => l.page).filter((p): p is number => p != null);
-    const sections = cur.map((l) => l.section).filter(Boolean) as string[];
+    const sections = [...new Set(cur.map((l) => l.section).filter(Boolean) as string[])];
     chunks.push({
       idx: chunks.length,
       content: cur.map((l) => l.text).join('\n'),
       pageStart: pages.length ? Math.min(...pages) : null,
       pageEnd: pages.length ? Math.max(...pages) : null,
-      section: sections[sections.length - 1] ?? null,
+      // Where the passage starts, and where it ends if that is a different section.
+      section: sections.length > 1 ? `${sections[0]} → ${sections[sections.length - 1]}`.slice(0, 400) : sections[0] ?? null,
     });
   };
 

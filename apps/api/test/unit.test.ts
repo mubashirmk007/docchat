@@ -63,3 +63,15 @@ describe('parsing', () => {
     expect(flags[0].code).toBe('embedded_instructions');
   });
 });
+
+describe('chunk sections', () => {
+  it('labels a chunk by where it starts and ends', () => {
+    const [c] = chunkLines([
+      { text: 'Leave policy', page: null, section: 'Leave policy', heading: true },
+      { text: 'Annual leave is 24 days.', page: null, section: 'Leave policy' },
+      { text: 'Remote work', page: null, section: 'Remote work', heading: true },
+      { text: 'Up to three days a week.', page: null, section: 'Remote work' },
+    ]);
+    expect(c.section).toBe('Leave policy → Remote work');
+  });
+});

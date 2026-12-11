@@ -77,7 +77,8 @@ export async function answer(
     );
     return rows.slice(0, -1); // drop the question we just inserted
   });
-  const historyMsgs: ChatMessage[] = history.map((h) => ({ role: h.role, content: h.content.slice(0, 2000) }));
+  // Strip old citation markers: they point at sources from earlier turns, not this one.
+  const historyMsgs: ChatMessage[] = history.map((h) => ({ role: h.role, content: h.content.replace(/\[\d{1,2}\]/g, '').slice(0, 2000) }));
 
   // 2. Make follow-ups searchable on their own ("what about the Pro plan?").
   let searchQuery = question;
