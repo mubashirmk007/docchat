@@ -1,4 +1,8 @@
+import { existsSync } from 'node:fs';
 import { z } from 'zod';
+
+// Local dev convenience: read apps/api/.env if present. Real environment variables win.
+if (process.env.NODE_ENV !== 'test' && existsSync('.env')) process.loadEnvFile('.env');
 
 const bool = z
   .string()
