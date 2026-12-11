@@ -2,7 +2,7 @@ import { config } from '../config.js';
 import { sys, withUser } from '../db/pool.js';
 import { deleteFile, listStored, loadFile } from '../documents/storage.js';
 import { logger } from '../lib/logger.js';
-import { llm, TransientLLMError } from '../llm/index.js';
+import { llm, LLMConfigError, TransientLLMError } from '../llm/index.js';
 import { chunkLines } from './chunk.js';
 import { parseCsv, parseDocx, parseMarkdownOrText } from './parse-other.js';
 import { parsePdf } from './parse-pdf.js';
@@ -88,6 +88,7 @@ async function processJob(job: Job) {
   // Embed with a short location header so retrieval knows which document a chunk belongs to.
   const embeddings = await llm().embed(
     chunks.map((c) => `${version.title}${c.section ? ` / ${c.section}` : ''}${c.pageStart ? ` (page ${c.pageStart})` : ''}\n${c.content}`),
+    'document',
   );
 
   let summary: string | null = null;
@@ -98,7 +99,7 @@ async function processJob(job: Job) {
     });
     ({ summary, questions } = parseSummary(raw));
   } catch (e) {
-    if (e instanceof TransientLLMError) throw e;
+    if (e instanceof TransientLLMError || e instanceof LLMConfigError) throw e;
     logger.warn({ versionId: version.id }, 'summary generation failed');
   }
 
@@ -130,7 +131,8 @@ async function processJob(job: Job) {
        WHERE d.id = $1 FOR UPDATE OF d`,
       [version.document_id],
     );
-    const isNewest = doc.current_no == null || version.version_no > doc.current_no;
+    // >= so re-indexing the current version (after an embedding model change) keeps it current.
+    const isNewest = doc.current_no == null || version.version_no >= doc.current_no;
 
     await db.query(
       `UPDATE document_versions SET status = $2, page_count = $3, chunk_count = $4, summary = $5,
@@ -167,14 +169,20 @@ async function processJob(job: Job) {
 }
 
 async function failJob(job: Job, err: unknown) {
-  const transient = !(err instanceof PermanentIngestError) && job.attempts < MAX_ATTEMPTS;
+  const transient = !(err instanceof PermanentIngestError) && !(err instanceof LLMConfigError) && job.attempts < MAX_ATTEMPTS;
   if (transient) {
     const delay = 30 * 2 ** (job.attempts - 1);
     await sys(`UPDATE ingest_jobs SET locked_at = NULL, run_after = now() + make_interval(secs => $2) WHERE version_id = $1`, [job.version_id, delay]);
     logger.warn({ versionId: job.version_id, attempts: job.attempts, err: (err as Error)?.message }, 'ingest failed, will retry');
     return;
   }
-  const message = err instanceof PermanentIngestError ? err.message : 'Processing failed after several attempts. Please try uploading again.';
+  const message = err instanceof PermanentIngestError
+    ? err.message
+    : err instanceof LLMConfigError
+      ? `The AI model is not set up correctly: ${err.message}`
+      : err instanceof TransientLLMError
+        ? `The AI model could not be reached after several attempts. ${err.message}`
+        : 'Processing failed after several attempts. Please try uploading again.';
   logger.error({ versionId: job.version_id, err: (err as Error)?.message }, 'ingest failed permanently');
   const key = await withUser(job.user_id, async (db) => {
     const { rows } = await db.query<{ storage_key: string | null }>('SELECT storage_key FROM document_versions WHERE id = $1', [job.version_id]);

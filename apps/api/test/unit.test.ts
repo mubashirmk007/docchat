@@ -75,3 +75,17 @@ describe('chunk sections', () => {
     expect(c.section).toBe('Leave policy → Remote work');
   });
 });
+
+describe('local model output', () => {
+  it('strips <think> blocks even when split across stream chunks', async () => {
+    const { createThinkFilter, stripThink } = await import('../src/llm/openai.js');
+    const f = createThinkFilter();
+    const parts = ['<thi', 'nk>reasoning here', ' more</th', 'ink>NOT_', 'FOUND'];
+    const out = parts.map((p) => f.push(p)).join('') + f.flush();
+    expect(out).toBe('NOT_FOUND');
+
+    const g = createThinkFilter();
+    expect(['Price is <', '$5 [1]'].map((p) => g.push(p)).join('') + g.flush()).toBe('Price is <$5 [1]');
+    expect(stripThink('<think>x</think>\n{"a":1}')).toBe('{"a":1}');
+  });
+});

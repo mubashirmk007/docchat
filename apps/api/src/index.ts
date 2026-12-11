@@ -4,10 +4,12 @@ import { migrate } from './db/migrate.js';
 import { pool } from './db/pool.js';
 import { startWorker } from './ingest/worker.js';
 import { logger } from './lib/logger.js';
+import { checkOllamaModels } from './llm/openai.js';
 
 async function main() {
   await migrate((m) => logger.info(m));
-  const server = createApp().listen(config.PORT, () => logger.info(`api listening on :${config.PORT} (llm: ${config.LLM_PROVIDER})`));
+  await checkOllamaModels({ info: (m) => logger.info(m), warn: (m) => logger.warn(m) });
+  const server = createApp().listen(config.PORT, () => logger.info(`api listening on :${config.PORT} (llm: ${config.LLM_PROVIDER}, chat: ${config.CHAT_MODEL}, embeddings: ${config.EMBEDDING_MODEL} @ ${config.EMBEDDING_DIM}d)`));
   server.requestTimeout = 0; // answers stream for a while
   const stopWorker = config.RUN_WORKER ? startWorker() : async () => {};
 

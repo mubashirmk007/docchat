@@ -67,7 +67,9 @@ export function DocumentsPanel({ docs, uploads, onFiles, onOpen, onDismissUpload
                   {pending ? <Spinner className="text-accent" /> : latest && latest.status !== 'ready' && <StatusPill status={latest.status} />}
                 </div>
                 <div className="mt-0.5 truncate text-xs text-muted">
-                  {pending && d.current
+                  {pending && d.current && latest!.id === d.current.id
+                    ? 'Re-indexing for the new AI model… not searchable until done'
+                    : pending && d.current
                     ? `Updating to v${latest!.version_no}… not searchable until done`
                     : pending
                       ? 'Processing…'

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { EMBEDDING_DIM } from '../config.js';
+import { config } from '../config.js';
 import type { LLM } from './types.js';
 
 /**
@@ -11,10 +11,11 @@ const words = (s: string) => (s.toLowerCase().match(/[a-z0-9$]{2,}/g) ?? []).fil
 const STOP = new Set('the a an and or of to in on for is are was were what how which who does do with by from at as be this that it its can may per'.split(' '));
 
 function embedOne(text: string): number[] {
-  const v = new Array(EMBEDDING_DIM).fill(0);
+  const dim = config.EMBEDDING_DIM;
+  const v = new Array(dim).fill(0);
   for (const w of words(text)) {
     const h = createHash('md5').update(w).digest();
-    v[h.readUInt32LE(0) % EMBEDDING_DIM] += 1;
+    v[h.readUInt32LE(0) % dim] += 1;
   }
   const n = Math.hypot(...v) || 1;
   return v.map((x) => x / n);

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { pool, withUser } from '../src/db/pool.js';
 import { drainQueue } from '../src/ingest/worker.js';
+import { migrate } from '../src/db/migrate.js';
 import { REDACTED_TEXT } from '../src/documents/service.js';
 import { app, ask, fixture, newUser, resetDb } from './helpers.js';
 import request from 'supertest';
@@ -234,5 +235,31 @@ describe('deletion', () => {
     expect(fileExists(id, up.body.versionId)).toBe(false);
     expect((await pool.query('SELECT count(*)::int AS n FROM users WHERE id = $1', [id])).rows[0].n).toBe(0);
     expect((await request(app).post('/auth/login').send({ email, password: 'correct horse battery' })).status).toBe(401);
+  });
+});
+
+describe('embedding model change', () => {
+  it('re-indexes every document and excludes it from answers until done', async () => {
+    const { agent, id } = await newUser();
+    const up = await uploadAndProcess(agent, 'pricing_v1.pdf');
+    // Pretend the documents were embedded by a different model.
+    await pool.query("UPDATE app_settings SET value = 'some-old-model@1536' WHERE key = 'embedding'");
+    await migrate(() => {});
+
+    const { rows: during } = await withUser(id, (db) => db.query('SELECT status, (SELECT count(*)::int FROM chunks) AS chunks FROM document_versions'));
+    expect(during[0]).toMatchObject({ status: 'queued', chunks: 0 });
+    const conv = (await agent.post('/conversations')).body.conversation;
+    expect((await ask(agent, conv.id, 'Which support does the Pro plan include?')).status).toBe('not_found');
+
+    await drainQueue();
+    const doc = (await agent.get(`/documents/${up.body.documentId}`)).body.document;
+    expect(doc.current.status).toBe('ready');
+    expect(doc.current.id).toBe(up.body.versionId);
+    expect(fileExists(id, up.body.versionId)).toBe(true);
+    expect((await ask(agent, conv.id, 'Which support does the Pro plan include?')).status).toBe('ok');
+
+    // RLS is forced again afterwards.
+    const { rows } = await pool.query("SELECT relforcerowsecurity FROM pg_class WHERE relname IN ('chunks','document_versions')");
+    expect(rows.every((r) => r.relforcerowsecurity)).toBe(true);
   });
 });

@@ -40,7 +40,7 @@ export function locationLabel(r: { pageStart: number | null; pageEnd: number | n
  * a version the user has replaced.
  */
 export async function retrieve(db: Db, query: string, documentIds: string[] | null): Promise<{ results: Retrieved[]; maxSimilarity: number }> {
-  const [embedding] = await llm().embed([query]);
+  const [embedding] = await llm().embed([query], 'query');
   const vec = `[${embedding.join(',')}]`;
   const kq = keywordQuery(query);
   const { rows } = await db.query<Retrieved & { vrank: number | null; krank: number | null }>(

@@ -38,7 +38,7 @@ export function SourcePanel({ citation: c, onClose, onOpenDoc, docExists }: {
       </div>
       {c.stale && (
         <p className="mx-4 mt-3 rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">
-          This passage is from version {c.versionNo}, which has since been replaced. Ask again to get an answer from the current version.
+          This document has been replaced or re-indexed since this answer was given. Ask again to get an answer from its current version.
         </p>
       )}
       <div className="min-h-0 flex-1 overflow-y-auto p-4">

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { config } from '../config.js';
 import { userId } from '../auth/session.js';
@@ -7,6 +7,7 @@ import { withUser } from '../db/pool.js';
 import { notFound } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
 import { answer } from './service.js';
+import { LLMConfigError, TransientLLMError } from '../llm/index.js';
 
 export const chatRouter = Router();
 
@@ -110,7 +111,10 @@ chatRouter.post('/:id/messages', askLimiter, async (req, res) => {
   } catch (err) {
     if (!abort.signal.aborted) {
       logger.error({ err: (err as Error)?.message }, 'answer failed');
-      send('error', { message: 'Something went wrong while answering. Please try again.' });
+      const message = err instanceof LLMConfigError || err instanceof TransientLLMError
+        ? `The AI model isn't available: ${(err as Error).message}`
+        : 'Something went wrong while answering. Please try again.';
+      send('error', { message });
     }
   } finally {
     clearInterval(ping);

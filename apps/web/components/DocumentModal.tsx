@@ -92,7 +92,7 @@ export function DocumentModal({ documentId, onClose, onDeleted, onChanged, onUpl
 
           {pending && (
             <p className="flex items-center gap-2 rounded-md bg-accent-soft px-3 py-2 text-accent">
-              <Spinner /> {cur ? `Processing version ${latest!.version_no}. This document is left out of answers until it finishes, so nothing comes from the old version.` : 'Processing. It will be searchable in a moment.'}
+              <Spinner /> {cur && latest!.id === cur.id ? 'Re-indexing for the new AI model. This document is left out of answers until it finishes.' : cur ? `Processing version ${latest!.version_no}. This document is left out of answers until it finishes, so nothing comes from the old version.` : 'Processing. It will be searchable in a moment.'}
             </p>
           )}
           {latest?.status === 'failed' && (

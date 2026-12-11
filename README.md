@@ -2,29 +2,40 @@
 
 Sign up, upload your documents, ask questions in plain language. Every answer cites the exact passage it came from, and when the documents don't contain the answer, the app says so instead of guessing.
 
-Stack: Next.js 16 + Tailwind 4 (web), Express 5 + TypeScript (API), Postgres 16 + pgvector (data, vectors, full-text search, queue). OpenAI for embeddings and answers, behind a small provider interface.
+Stack: Next.js 16 + Tailwind 4 (web), Express 5 + TypeScript (API), Postgres 16 + pgvector (data, vectors, full-text search, queue). Open models through [Ollama](https://ollama.com) by default (`qwen2.5:7b` for answers, `nomic-embed-text` for search), so documents never leave the machine. OpenAI is a config switch away.
 
 ## Run it
 
 ```bash
-cp .env.example .env          # add OPENAI_API_KEY
+cp .env.example .env
 docker compose up --build     # then open http://localhost:3000
 ```
 
-No key? Set `LLM_PROVIDER=mock` in `.env`. Everything works end to end with deterministic fake answers (quotes the best-matching sentence), which is enough to try uploads, versions, deletion and the UI.
+That starts Postgres, Ollama, the API and the web app. **The first start downloads the models (about 5 GB) and takes a while**; later starts are instant. No API key, no account anywhere.
 
-Only the web container is published. The API and database are reachable only inside the compose network.
+Only the web container is published. The API, database and Ollama are reachable only inside the compose network.
 
-### Local development (app runs on your machine, database in Docker)
+**Faster on a Mac:** Docker can't use the Apple GPU, so models in Docker run on CPU. Install Ollama natively instead, then in `.env` set `COMPOSE_PROFILES=` (empty) and `OLLAMA_BASE_URL=http://host.docker.internal:11434`:
 
-Needs Node 20+ and Docker.
+```bash
+ollama pull qwen2.5:7b && ollama pull nomic-embed-text
+OLLAMA_CONTEXT_LENGTH=8192 ollama serve      # or set it in the Ollama app's settings
+```
+
+**Other options**, all in `.env`: `LLM_PROVIDER=openai` with `OPENAI_API_KEY`, or `LLM_PROVIDER=mock` for deterministic fake answers with no model at all (enough to try uploads, versions, deletion and the UI). Any other Ollama models work too; set `CHAT_MODEL`, `EMBEDDING_MODEL` and `EMBEDDING_DIM`. Switching the embedding model re-indexes every document automatically in the background.
+
+### Local development (app runs on your machine)
+
+Needs Node 20+, Docker, and Ollama installed natively (models pulled as above).
 
 ```bash
 docker compose -f docker-compose.dev.yml up -d   # Postgres + pgvector on 127.0.0.1:5432
 npm install
-cp apps/api/.env.example apps/api/.env           # add OPENAI_API_KEY, or set LLM_PROVIDER=mock
+cp apps/api/.env.example apps/api/.env
 npm run dev                                      # api :4000, web :3000
 ```
+
+The API logs at startup whether Ollama is reachable and the models are pulled.
 
 Tests run against a real Postgres as a non-superuser role, because row level security is part of what they prove:
 
@@ -75,6 +86,10 @@ In the UI each citation opens the exact passage, with the lines that support the
 
 **Postgres for everything.** Vectors, full-text, queue and data in one database means one transaction can swap a version or delete a document atomically. At per-user scale (thousands of chunks) exact vector search inside the user's rows is fast; an HNSW index is there for growth.
 
+**Open local models by default.** "My documents are private" is answered all the way down: with Ollama, document text, questions and answers never leave the machine, and there's no per-question cost. The trade is answer quality: a 7B model follows the citation and refusal rules less reliably than a large hosted model. The server-side checks (refusal before the model, citation and figure verification) matter more with a small model, which is why they're in code and not only in the prompt. Retrieval-tuned embedding models get their task prefixes (`search_query:` / `search_document:` for nomic), and `<think>` blocks from reasoning models are stripped from the stream before anything reaches the user. Provider choice is one env variable; the rest of the app doesn't know which runs.
+
+**Embedding model changes re-index, not break.** Vectors from different models can't be compared. The vector column is sized from config at startup, and if the model changes with documents already stored, every document is re-embedded from its file in the background and left out of answers until it's done.
+
 **In-process worker.** Simpler to run (one container). The queue lives in Postgres and the API can already run with `RUN_WORKER=false`, so splitting the worker into its own process is a small entrypoint change, not a redesign.
 
 **Sessions, not JWTs.** Opaque random token in an httpOnly SameSite=Lax cookie, stored hashed. Revocable on logout and account deletion. Plus an Origin check on state-changing requests and rate limits on auth and questions.
@@ -93,22 +108,23 @@ In the UI each citation opens the exact passage, with the lines that support the
 
 1. **Plausible but wrong answers still happen.** The checks catch wrong figures and invented citations, not a correct quote applied to the wrong question (e.g. citing the 2023 rate for a 2024 question). Mitigation in place: every claim is one click from its evidence. Next: an evaluation set from real user documents, tracked on every change.
 2. **Table extraction is heuristic.** Merged cells, rotated tables and tables split across pages can come out garbled, and garbled tables produce wrong numbers. The figure check helps; a layout model is the real fix.
-3. **Document content goes to the LLM provider.** Acceptable to many users, not to all (legal, medical). Needs to be stated at signup, with a zero-retention agreement or a self-hosted model option for those users.
+3. **Small local models answer less carefully.** With the default 7B model, expect more missed citations (flagged as unverified) and occasional answers that should have been refusals. Bigger models (`qwen2.5:14b`, `llama3.1:70b`) or `LLM_PROVIDER=openai` trade privacy or hardware for quality. `MIN_SIMILARITY` defaults are a starting point per embedding model and need tuning on real documents. If you switch to OpenAI, document text goes to a third party, which needs saying at signup.
 4. **Prompt injection is mitigated, not solved.** A crafted document can still try to steer answers within its own content. It can't reach other users' data (RLS) and the user is warned, but no prompt is a guarantee.
 5. **Retrieval misses.** If the right passage isn't in the top results, the honest outcome is "not found" even though the answer exists. Users may read that as "the document doesn't say".
-6. **Cost abuse.** Uploads and questions spend LLM money. Rate limits and quotas exist; per-user spend caps would be next.
+6. **Capacity.** A local model handles one answer at a time per GPU; many simultaneous users queue up and answers slow down. Rate limits and quotas exist. A hosted deployment needs a GPU server or a hosted model, and per-user spend caps with OpenAI.
 
 ## Configuration
 
 | Variable | Default | |
 |---|---|---|
-| `OPENAI_API_KEY` | | Required unless `LLM_PROVIDER=mock` |
-| `LLM_PROVIDER` | `openai` | `openai` or `mock` |
-| `CHAT_MODEL` | `gpt-4.1-mini` | Any chat model on the endpoint |
-| `EMBEDDING_MODEL` | `text-embedding-3-small` | Must support 1536 dimensions |
-| `OPENAI_BASE_URL` | | Any OpenAI-compatible endpoint |
-| `MIN_SIMILARITY` | `0.25` | Below this, refuse without calling the model |
-| `RETRIEVAL_TOP_K` | `8` | Passages given to the model |
+| `LLM_PROVIDER` | `ollama` | `ollama`, `openai` or `mock` |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Compose sets `http://ollama:11434` |
+| `CHAT_MODEL` | `qwen2.5:7b` / `gpt-4.1-mini` | Per provider |
+| `EMBEDDING_MODEL` | `nomic-embed-text` / `text-embedding-3-small` | Per provider. Changing it re-indexes |
+| `EMBEDDING_DIM` | `768` / `1536` | Must match the embedding model (startup checks it) |
+| `OPENAI_API_KEY`, `OPENAI_BASE_URL` | | For `LLM_PROVIDER=openai` |
+| `MIN_SIMILARITY` | `0.35` / `0.25` | Below this, refuse without calling the model |
+| `RETRIEVAL_TOP_K` | `6` / `8` | Passages given to the model |
 | `MAX_UPLOAD_MB` / `MAX_PAGES` | `25` / `600` | Per file |
 | `MAX_DOCS_PER_USER` / `MAX_STORAGE_MB_PER_USER` | `100` / `500` | Quotas |
 | `APP_ORIGIN`, `COOKIE_SECURE` | `http://localhost:3000`, `false` | Set both for HTTPS deployments |

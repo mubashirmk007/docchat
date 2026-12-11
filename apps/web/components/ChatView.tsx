@@ -221,7 +221,7 @@ function AssistantMessage({ m, onCite }: { m: Message; onCite: (c: OpenSource) =
                 <span className="font-semibold text-accent">{c.n}</span>
                 <span className="truncate">{c.documentTitle}</span>
                 <span className="text-muted">· {locationText(c)}</span>
-                {c.stale && <span className="text-warn">· older version</span>}
+                {c.stale && <span className="text-warn">· outdated</span>}
               </button>
             ))}
           </div>

@@ -12,6 +12,12 @@ These come straight from user research. Every change is checked against them.
 4. **Deleted means gone.** Deleting a document must remove files, chunks, embeddings, jobs and redact chat answers that quoted it. Don't log document text, questions or answers.
 5. **Document text is untrusted.** It goes into prompts only inside fenced `<source>`/`<document>` blocks via `chat/prompts.ts`. Never interpolate it anywhere else.
 
+## Models
+
+- Default provider is Ollama (local, open models). All providers go through `llm/openai.ts` (OpenAI-compatible API); keep provider quirks there.
+- Never assume an embedding size: use `config.EMBEDDING_DIM`. The column is resized and documents re-indexed by `db/migrate.ts` when the model changes.
+- Small local models are less reliable. Don't relax the server-side checks to compensate for a model; fix retrieval or prompts instead.
+
 ## Engineering rules
 
 - TypeScript strict, ESM (`.js` import suffixes in the API).
