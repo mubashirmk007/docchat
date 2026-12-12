@@ -34,11 +34,16 @@ export function ChatView(p: Props) {
   const bottom = useRef<HTMLDivElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
 
+  // Bumped whenever a question is sent, so a history load that started earlier can't
+  // land afterwards and show the new question twice.
+  const loadSeq = useRef(0);
+
   useEffect(() => {
     if (!p.conversationId) return;
     setLoading(true);
+    const seq = ++loadSeq.current;
     api<{ messages: Message[] }>(`/conversations/${p.conversationId}`)
-      .then((r) => setMessages(r.messages))
+      .then((r) => { if (seq === loadSeq.current) setMessages(r.messages); })
       .finally(() => setLoading(false));
     return () => abort.current?.abort();
   }, [p.conversationId]);
@@ -67,6 +72,7 @@ export function ChatView(p: Props) {
     }
     setInput('');
     setError(null);
+    loadSeq.current++;
     setLive({ question: q, status: 'Searching your documents', text: '' });
     abort.current = new AbortController();
     try {
@@ -74,8 +80,14 @@ export function ChatView(p: Props) {
         status: (s) => setLive((l) => (l ? { ...l, status: s } : l)),
         token: (t) => setLive((l) => (l ? { ...l, text: l.text + t } : l)),
       }, abort.current.signal);
-      const userMsg: Message = { id: `u-${msg.id}`, role: 'user', content: q, status: 'ok', warnings: [], citations: [], createdAt: msg.createdAt };
-      setMessages((m) => [...m, userMsg, msg]);
+      // The server is the source of truth for the history; fall back to appending locally.
+      try {
+        const r = await api<{ messages: Message[] }>(`/conversations/${cid}`);
+        setMessages(r.messages);
+      } catch {
+        const userMsg: Message = { id: `u-${msg.id}`, role: 'user', content: q, status: 'ok', warnings: [], citations: [], createdAt: msg.createdAt };
+        setMessages((m) => [...m, userMsg, msg]);
+      }
       p.onAnswered();
     } catch (e) {
       if ((e as Error).name === 'AbortError') return;
