@@ -9,7 +9,14 @@ import { app, ask, fixture, newUser, resetDb } from './helpers.js';
 import request from 'supertest';
 
 const storage = () => process.env.STORAGE_DIR!;
-const fileExists = (userId: string, versionId: string) => existsSync(path.join(storage(), userId, versionId));
+/** Whether the original file is still stored, for whichever storage driver is active. */
+async function fileExists(userId: string, versionId: string) {
+  if (process.env.STORAGE_DRIVER === 'postgres') {
+    const { rows } = await withUser(userId, (db) => db.query('SELECT 1 FROM files WHERE version_id = $1', [versionId]));
+    return rows.length > 0;
+  }
+  return existsSync(path.join(storage(), userId, versionId));
+}
 
 beforeAll(resetDb);
 beforeEach(async () => pool.query('TRUNCATE users CASCADE'));
@@ -171,8 +178,8 @@ describe('versions', () => {
     const { rows } = await withUser(id, (db) => db.query('SELECT v.version_no, v.status, v.storage_key, (SELECT count(*)::int FROM chunks c WHERE c.version_id = v.id) AS chunks FROM document_versions v ORDER BY version_no'));
     expect(rows[0]).toMatchObject({ version_no: 1, status: 'superseded', storage_key: null, chunks: 0 });
     expect(rows[1]).toMatchObject({ version_no: 2, status: 'ready' });
-    expect(fileExists(id, v1.body.versionId)).toBe(false);
-    expect(fileExists(id, v2.body.versionId)).toBe(true);
+    expect(await fileExists(id, v1.body.versionId)).toBe(false);
+    expect(await fileExists(id, v2.body.versionId)).toBe(true);
     expect((await agent.get(`/documents/${v1.body.documentId}/versions/${v1.body.versionId}/file`)).status).toBe(410);
   });
 
@@ -200,11 +207,11 @@ describe('deletion', () => {
     const conv = (await agent.post('/conversations')).body.conversation;
     const msg = await ask(agent, conv.id, 'Which support does the Pro plan include?');
     expect(msg.status).toBe('ok');
-    expect(fileExists(id, up.body.versionId)).toBe(true);
+    expect(await fileExists(id, up.body.versionId)).toBe(true);
 
     expect((await agent.delete(`/documents/${up.body.documentId}`)).status).toBe(204);
 
-    expect(fileExists(id, up.body.versionId)).toBe(false);
+    expect(await fileExists(id, up.body.versionId)).toBe(false);
     for (const t of ['documents', 'document_versions', 'chunks', 'citations']) {
       const { rows } = await withUser(id, (db) => db.query(`SELECT count(*)::int AS n FROM ${t}`));
       expect(rows[0].n, t).toBe(0);
@@ -222,7 +229,7 @@ describe('deletion', () => {
     const up = await agent.post('/documents').attach('file', fixture('pricing_v1.pdf'), 'pricing_v1.pdf');
     await agent.delete(`/documents/${up.body.documentId}`);
     await drainQueue();
-    expect(fileExists(id, up.body.versionId)).toBe(false);
+    expect(await fileExists(id, up.body.versionId)).toBe(false);
     const { rows } = await withUser(id, (db) => db.query('SELECT count(*)::int AS n FROM chunks'));
     expect(rows[0].n).toBe(0);
   });
@@ -232,7 +239,7 @@ describe('deletion', () => {
     const up = await uploadAndProcess(agent, 'pricing_v1.pdf');
     expect((await agent.delete('/auth/me').send({ password: 'wrong' })).status).toBe(401);
     expect((await agent.delete('/auth/me').send({ password: 'correct horse battery' })).status).toBe(204);
-    expect(fileExists(id, up.body.versionId)).toBe(false);
+    expect(await fileExists(id, up.body.versionId)).toBe(false);
     expect((await pool.query('SELECT count(*)::int AS n FROM users WHERE id = $1', [id])).rows[0].n).toBe(0);
     expect((await request(app).post('/auth/login').send({ email, password: 'correct horse battery' })).status).toBe(401);
   });
@@ -255,7 +262,7 @@ describe('embedding model change', () => {
     const doc = (await agent.get(`/documents/${up.body.documentId}`)).body.document;
     expect(doc.current.status).toBe('ready');
     expect(doc.current.id).toBe(up.body.versionId);
-    expect(fileExists(id, up.body.versionId)).toBe(true);
+    expect(await fileExists(id, up.body.versionId)).toBe(true);
     expect((await ask(agent, conv.id, 'Which support does the Pro plan include?')).status).toBe('ok');
 
     // RLS is forced again afterwards.

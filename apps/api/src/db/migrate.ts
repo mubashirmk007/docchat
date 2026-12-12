@@ -29,6 +29,12 @@ export async function migrate(log: (m: string) => void = console.log) {
       }
     }
     await ensureEmbeddingSetup(client, log);
+    const { rows: [role] } = await client.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
+      'SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = current_user',
+    );
+    if (role?.rolsuper || role?.rolbypassrls) {
+      log('WARNING: the database role is a superuser or has BYPASSRLS, so row level security is NOT enforced. Connect as a normal role (see docker/db-init.sh).');
+    }
   } finally {
     await client.query('SELECT pg_advisory_unlock(727274)').catch(() => {});
     client.release();

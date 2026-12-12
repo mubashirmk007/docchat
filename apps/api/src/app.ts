@@ -35,6 +35,11 @@ export function createApp() {
     res.json({ ok: true });
   });
 
+  // Public, non-sensitive instance info for the UI.
+  app.get('/meta', (_req, res) => {
+    res.json({ provider: config.LLM_PROVIDER, notice: config.DEMO_NOTICE ?? null });
+  });
+
   app.use('/auth', authRouter);
   app.use('/documents', requireAuth, documentsRouter);
   app.use('/conversations', requireAuth, chatRouter);

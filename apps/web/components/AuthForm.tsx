@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
 
 export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
@@ -11,7 +11,11 @@ export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const signup = mode === 'signup';
+  useEffect(() => {
+    api<{ notice: string | null }>('/meta').then((m) => setNotice(m.notice)).catch(() => {});
+  }, []);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -36,6 +40,7 @@ export function AuthForm({ mode }: { mode: 'login' | 'signup' }) {
             {signup ? 'Upload your documents and ask questions. Every answer shows its source.' : 'Welcome back.'}
           </p>
         </div>
+        {notice && <p role="note" className="mb-4 rounded-md bg-warn-soft px-3 py-2 text-xs text-warn">{notice}</p>}
         <form onSubmit={submit} className="space-y-4 rounded-xl border border-line bg-panel p-6 shadow-sm">
           <label className="block">
             <span className="text-sm font-medium">Email</span>

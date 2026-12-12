@@ -4,6 +4,8 @@ Sign up, upload your documents, ask questions in plain language. Every answer ci
 
 Stack: Next.js 16 + Tailwind 4 (web), Express 5 + TypeScript (API), Postgres 16 + pgvector (data, vectors, full-text search, queue). Open models through [Ollama](https://ollama.com) by default (`qwen2.5:7b` for answers, `nomic-embed-text` for search), so documents never leave the machine. OpenAI is a config switch away.
 
+**Live demo:** _add your Render URL here_ (free tier: the first visit after 15 idle minutes takes about a minute to wake up).
+
 ## Run it
 
 ```bash
@@ -43,6 +45,23 @@ Tests run against a real Postgres as a non-superuser role, because row level sec
 createdb docchat_test -O docchat && psql -d docchat_test -c 'create extension vector; create extension pgcrypto'
 DATABASE_URL=postgres://docchat:docchat@localhost:5432/docchat_test npm test
 ```
+
+## Deploy (Render, free)
+
+The repo includes a Render Blueprint (`render.yaml`) and a single-container `Dockerfile` (API and web in one service).
+
+1. Get a free Gemini API key at https://aistudio.google.com/apikey (Google account, no card).
+2. Push this repo to GitHub.
+3. On https://render.com: **New > Blueprint**, pick the repo, paste the Gemini key when asked, **Apply**.
+4. Wait for the first build (a few minutes). Open the `docchat` service URL.
+
+What the hosted setup changes, and why:
+
+- **Models:** Gemini free tier (`gemini-3.5-flash-lite`, `gemini-embedding-001` at 768 dimensions) because free hosts can't run Ollama. A banner tells users the demo uses Gemini's free tier, which may use submitted text to improve Google's products, so they shouldn't upload confidential files.
+- **Files in Postgres** (`STORAGE_DRIVER=postgres`): free instances lose their filesystem on every restart. Files live in a `files` table under the same row level security, and cascade with their document.
+- **Limits:** 10 MB uploads (512 MB of memory), one ingestion at a time, and waiting out Gemini's per-minute limits instead of failing long documents.
+- **Free tier caveats:** the service sleeps after 15 idle minutes, and the free database expires 30 days after creation. Upgrading either is a plan change in the dashboard, no code change.
+- Cookies are `Secure` and the CSRF origin is the Render URL automatically (`RENDER_EXTERNAL_URL`). The database accepts connections only from Render services.
 
 ## How it works
 
@@ -108,7 +127,7 @@ In the UI each citation opens the exact passage, with the lines that support the
 
 1. **Plausible but wrong answers still happen.** The checks catch wrong figures and invented citations, not a correct quote applied to the wrong question (e.g. citing the 2023 rate for a 2024 question). Mitigation in place: every claim is one click from its evidence. Next: an evaluation set from real user documents, tracked on every change.
 2. **Table extraction is heuristic.** Merged cells, rotated tables and tables split across pages can come out garbled, and garbled tables produce wrong numbers. The figure check helps; a layout model is the real fix.
-3. **Small local models answer less carefully.** With the default 7B model, expect more missed citations (flagged as unverified) and occasional answers that should have been refusals. Bigger models (`qwen2.5:14b`, `llama3.1:70b`) or `LLM_PROVIDER=openai` trade privacy or hardware for quality. `MIN_SIMILARITY` defaults are a starting point per embedding model and need tuning on real documents. If you switch to OpenAI, document text goes to a third party, which needs saying at signup.
+3. **Small local models answer less carefully.** With the default 7B model, expect more missed citations (flagged as unverified) and occasional answers that should have been refusals. Bigger models (`qwen2.5:14b`, `llama3.1:70b`) or `LLM_PROVIDER=openai` trade privacy or hardware for quality. `MIN_SIMILARITY` defaults are a starting point per embedding model and need tuning on real documents. If you switch to a hosted provider, document text goes to a third party; the hosted demo says so in a banner.
 4. **Prompt injection is mitigated, not solved.** A crafted document can still try to steer answers within its own content. It can't reach other users' data (RLS) and the user is warned, but no prompt is a guarantee.
 5. **Retrieval misses.** If the right passage isn't in the top results, the honest outcome is "not found" even though the answer exists. Users may read that as "the document doesn't say".
 6. **Capacity.** A local model handles one answer at a time per GPU; many simultaneous users queue up and answers slow down. Rate limits and quotas exist. A hosted deployment needs a GPU server or a hosted model, and per-user spend caps with OpenAI.
@@ -117,12 +136,15 @@ In the UI each citation opens the exact passage, with the lines that support the
 
 | Variable | Default | |
 |---|---|---|
-| `LLM_PROVIDER` | `ollama` | `ollama`, `openai` or `mock` |
+| `LLM_PROVIDER` | `ollama` | `ollama`, `gemini`, `openai` or `mock` |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Compose sets `http://ollama:11434` |
-| `CHAT_MODEL` | `qwen2.5:7b` / `gpt-4.1-mini` | Per provider |
-| `EMBEDDING_MODEL` | `nomic-embed-text` / `text-embedding-3-small` | Per provider. Changing it re-indexes |
-| `EMBEDDING_DIM` | `768` / `1536` | Must match the embedding model (startup checks it) |
+| `CHAT_MODEL` | `qwen2.5:7b` / `gemini-3.5-flash-lite` / `gpt-4.1-mini` | Per provider |
+| `EMBEDDING_MODEL` | `nomic-embed-text` / `gemini-embedding-001` / `text-embedding-3-small` | Per provider. Changing it re-indexes |
+| `EMBEDDING_DIM` | `768` / `768` / `1536` | Matryoshka models (Gemini, OpenAI v3) are truncated to this size; others must match |
 | `OPENAI_API_KEY`, `OPENAI_BASE_URL` | | For `LLM_PROVIDER=openai` |
+| `GEMINI_API_KEY` | | For `LLM_PROVIDER=gemini` |
+| `STORAGE_DRIVER` | `disk` | `postgres` for hosts without a persistent disk |
+| `DEMO_NOTICE` | | Banner text shown to all users |
 | `MIN_SIMILARITY` | `0.35` / `0.25` | Below this, refuse without calling the model |
 | `RETRIEVAL_TOP_K` | `6` / `8` | Passages given to the model |
 | `MAX_UPLOAD_MB` / `MAX_PAGES` | `25` / `600` | Per file |

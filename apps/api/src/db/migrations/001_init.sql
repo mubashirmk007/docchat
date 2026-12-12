@@ -3,7 +3,6 @@
 -- cannot leak another user's data. FORCE makes the policies apply to the table owner too.
 
 CREATE EXTENSION IF NOT EXISTS vector;
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 CREATE OR REPLACE FUNCTION app_user_id() RETURNS uuid
 LANGUAGE sql STABLE AS $$

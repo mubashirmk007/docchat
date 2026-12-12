@@ -62,7 +62,9 @@ export function buildSummaryMessages(title: string, text: string): ChatMessage[]
 
 export function parseSummary(raw: string): { summary: string | null; questions: string[] } {
   try {
-    const j = JSON.parse(raw);
+    // Some models wrap JSON in ```json fences or add a sentence around it.
+    const body = raw.slice(raw.indexOf('{'), raw.lastIndexOf('}') + 1);
+    const j = JSON.parse(body);
     const summary = typeof j.summary === 'string' ? j.summary.slice(0, 1500) : null;
     const questions = Array.isArray(j.questions) ? j.questions.filter((q: unknown) => typeof q === 'string').slice(0, 4).map((q: string) => q.slice(0, 200)) : [];
     return { summary, questions };

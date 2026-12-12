@@ -25,8 +25,10 @@ export function Workspace() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
+  const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     api('/auth/me').then((r) => setMe(r.user)).catch(() => (window.location.href = '/login'));
+    api<{ notice: string | null }>('/meta').then((m) => setNotice(m.notice)).catch(() => {});
   }, []);
 
   const loadDocs = useCallback(async () => {
@@ -160,6 +162,7 @@ export function Workspace() {
 
       {/* Main */}
       <main className="flex min-w-0 flex-1 flex-col">
+        {notice && <div role="note" className="border-b border-warn/20 bg-warn-soft px-4 py-2 text-xs text-warn">{notice}</div>}
         <div className="flex items-center gap-2 border-b border-line bg-panel px-3 py-2 md:hidden">
           <button onClick={() => setSidebarOpen(true)} className="rounded px-2 py-1 text-sm hover:bg-paper" aria-label="Open menu">☰</button>
           <span className="font-semibold">Doc<span className="text-accent">Chat</span></span>

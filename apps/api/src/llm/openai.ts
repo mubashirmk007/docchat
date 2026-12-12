@@ -8,12 +8,17 @@ import { type ChatMessage, type LLM, LLMConfigError, type Purpose, TransientLLME
  */
 
 const isOllama = config.LLM_PROVIDER === 'ollama';
+const isGemini = config.LLM_PROVIDER === 'gemini';
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function wrap(e: unknown): unknown {
   const err = e as { status?: number; message?: string; cause?: { code?: string } };
   const msg = err?.message ?? 'LLM error';
   if (err?.status === 404 && isOllama) {
     return new LLMConfigError(`Ollama model not found. Pull it first: ollama pull ${/model "?([^" ]+)/.exec(msg)?.[1] ?? '<model>'} (${msg})`);
+  }
+  if (err?.status === 401 || err?.status === 403 || (isGemini && err?.status === 400 && /api key/i.test(msg))) {
+    return new LLMConfigError(`The AI provider rejected the API key. Check ${isGemini ? 'GEMINI_API_KEY' : 'OPENAI_API_KEY'}. (${msg})`);
   }
   if (err?.status === undefined && isOllama) {
     return new TransientLLMError(`Cannot reach Ollama at ${config.OLLAMA_BASE_URL}. Is it running? (${msg})`);
@@ -23,7 +28,27 @@ function wrap(e: unknown): unknown {
 }
 
 // Reasoning models reject temperature; everything else gets 0 for repeatable answers.
-const sampling = (model: string) => (/^(o\d|gpt-5)/.test(model) ? {} : { temperature: 0 });
+// Gemini 3 models always reason; keep it light so answers start quickly.
+const sampling = (model: string) => ({
+  ...(/^(o\d|gpt-5)/.test(model) ? {} : { temperature: 0 }),
+  ...(isGemini ? { reasoning_effort: 'low' as const } : {}),
+});
+
+/** Models trained so that a prefix of the vector is itself a valid embedding (Matryoshka). */
+const isMatryoshka = (model: string) => /^(text-embedding-3|gemini-embedding)/.test(model);
+
+/** Truncate to the configured size and re-normalise, as the model providers document. */
+function fitDims(v: number[], model: string): number[] {
+  if (v.length === config.EMBEDDING_DIM) return v;
+  if (v.length > config.EMBEDDING_DIM && isMatryoshka(model)) {
+    const cut = v.slice(0, config.EMBEDDING_DIM);
+    const n = Math.hypot(...cut) || 1;
+    return cut.map((x) => x / n);
+  }
+  throw new LLMConfigError(
+    `Embedding model "${model}" returns ${v.length} dimensions but EMBEDDING_DIM is ${config.EMBEDDING_DIM}. Set EMBEDDING_DIM=${v.length}.`,
+  );
+}
 
 /** Retrieval-tuned embedding models expect a task prefix; without it quality drops noticeably. */
 function withPrefix(model: string, text: string, kind: 'query' | 'document') {
@@ -83,47 +108,70 @@ export function createOpenAICompatible(): LLM {
   });
   const model = config.CHAT_MODEL;
   const embedModel = config.EMBEDDING_MODEL;
-  // Ollama batches fine, but very large batches can time out on CPU.
-  const batchSize = isOllama ? 32 : 96;
-  const maxTokens = (n: number) => (isOllama ? { max_tokens: n } : { max_completion_tokens: n });
+  let embedExtras = true;
+  let chatExtras = true;
+  const extras = () => (chatExtras ? sampling(model) : {});
+  /** Retries once without optional sampling params if the endpoint rejects them. */
+  async function withFallback<T>(call: () => Promise<T>): Promise<T> {
+    try {
+      return await call();
+    } catch (e) {
+      if ((e as { status?: number })?.status === 400 && chatExtras && !/api key/i.test((e as Error).message)) {
+        chatExtras = false;
+        return call();
+      }
+      throw e;
+    }
+  }
+  // Ollama: large batches can time out on CPU. Gemini free tier: small batches stay under per-minute token limits.
+  const batchSize = isOllama ? 32 : isGemini ? 16 : 96;
+  // Gemini counts reasoning tokens against the output limit, so give it headroom.
+  const maxTokens = (n: number) => (isOllama ? { max_tokens: n } : isGemini ? { max_tokens: n * 4 } : { max_completion_tokens: n });
 
   return {
     async embed(texts, kind) {
       const out: number[][] = [];
       for (let i = 0; i < texts.length; i += batchSize) {
-        let res;
-        try {
-          res = await client.embeddings.create({
-            model: embedModel,
-            encoding_format: 'float',
-            input: texts.slice(i, i + batchSize).map((t) => withPrefix(embedModel, t, kind).slice(0, 24_000)),
-            // Only OpenAI's v3 models can be asked for a size; others return their native size.
-            ...(/^text-embedding-3/.test(embedModel) ? { dimensions: config.EMBEDDING_DIM } : {}),
-          });
-        } catch (e) {
-          throw wrap(e);
-        }
-        for (const d of res.data.sort((a, b) => a.index - b.index)) {
-          if (d.embedding.length !== config.EMBEDDING_DIM) {
-            throw new LLMConfigError(
-              `Embedding model "${embedModel}" returns ${d.embedding.length} dimensions but EMBEDDING_DIM is ${config.EMBEDDING_DIM}. Set EMBEDDING_DIM=${d.embedding.length}.`,
-            );
+        const input = texts.slice(i, i + batchSize).map((t) => withPrefix(embedModel, t, kind).slice(0, 24_000));
+        let res: Awaited<ReturnType<typeof client.embeddings.create>>;
+        // Free tiers have tight per-minute limits. Waiting out a 429 here keeps a long
+        // document's ingestion going instead of failing the whole job.
+        for (let attempt = 0; ; attempt++) {
+          try {
+            res = await client.embeddings.create({
+              model: embedModel,
+              input,
+              ...(embedExtras ? { encoding_format: 'float' as const, ...(isMatryoshka(embedModel) ? { dimensions: config.EMBEDDING_DIM } : {}) } : {}),
+            });
+            break;
+          } catch (e) {
+            // Compatible APIs may reject optional parameters. Drop them once and retry;
+            // fitDims() still enforces the right vector size.
+            if ((e as { status?: number })?.status === 400 && embedExtras) {
+              embedExtras = false;
+              continue;
+            }
+            if ((e as { status?: number })?.status === 429 && attempt < 10) {
+              await sleep(Math.min(60_000, 10_000 * (attempt + 1)));
+              continue;
+            }
+            throw wrap(e);
           }
-          out.push(d.embedding);
         }
+        for (const d of res.data.sort((a, b) => a.index - b.index)) out.push(fitDims(d.embedding, embedModel));
       }
       return out;
     },
 
     async complete(messages: ChatMessage[], opts: { purpose: Purpose; maxTokens?: number; json?: boolean }) {
       try {
-        const res = await client.chat.completions.create({
+        const res = await withFallback(() => client.chat.completions.create({
           model,
           messages,
           ...maxTokens(opts.maxTokens ?? 800),
-          ...(opts.json ? { response_format: { type: 'json_object' as const } } : {}),
-          ...sampling(model),
-        });
+          ...(opts.json && chatExtras ? { response_format: { type: 'json_object' as const } } : {}),
+          ...extras(),
+        }));
         return stripThink(res.choices[0]?.message?.content ?? '');
       } catch (e) {
         throw wrap(e);
@@ -133,10 +181,10 @@ export function createOpenAICompatible(): LLM {
     async *stream(messages, opts) {
       let stream;
       try {
-        stream = await client.chat.completions.create(
-          { model, messages, stream: true, ...maxTokens(opts.maxTokens ?? 1200), ...sampling(model) },
+        stream = await withFallback(() => client.chat.completions.create(
+          { model, messages, stream: true, ...maxTokens(opts.maxTokens ?? 1200), ...extras() },
           { signal: opts.signal },
-        );
+        ));
       } catch (e) {
         throw wrap(e);
       }

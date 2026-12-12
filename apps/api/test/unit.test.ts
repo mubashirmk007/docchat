@@ -89,3 +89,11 @@ describe('local model output', () => {
     expect(stripThink('<think>x</think>\n{"a":1}')).toBe('{"a":1}');
   });
 });
+
+describe('summary parsing', () => {
+  it('accepts JSON wrapped in fences or prose', async () => {
+    const { parseSummary } = await import('../src/chat/prompts.js');
+    expect(parseSummary('```json\n{"summary":"A lease.","questions":["When does it end?"]}\n```')).toEqual({ summary: 'A lease.', questions: ['When does it end?'] });
+    expect(parseSummary('not json')).toEqual({ summary: null, questions: [] });
+  });
+});
