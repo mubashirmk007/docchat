@@ -18,6 +18,12 @@ Fix: label by where the passage starts and where it ends (`Leave policy → Remo
 
 The lesson I took: for anything shown to the user as evidence, assert the exact value, and look at the screen.
 
+## Caught on the live site, while recording the demo
+
+The first question in a brand-new chat showed up **twice**. All 25 tests passed, and the database held it once: the bug was in the UI. Creating a chat remounts the chat view, which loads the history; on the real network that load finished just after the server had saved the new question, and the answer handler then appended the question again. Locally everything is fast, so the race never showed.
+
+Fix: a history load that started before a question was sent is ignored, and after each answer the history is refetched from the server instead of being patched by hand. Lesson: timing bugs hide on localhost; use the deployed app like a user before calling it done.
+
 ## Other mistakes caught along the way
 
 - **Invented library API.** The first PDF parser called `doc.destroy()`, which pdf.js doesn't have (destroy lives on the loading task). Caught by running the parser on a fixture before writing anything on top of it.
