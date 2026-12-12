@@ -15,8 +15,8 @@ These come straight from user research. Every change is checked against them.
 ## Models
 
 - Default provider is Ollama (local, open models). All providers go through `llm/openai.ts` (OpenAI-compatible API); keep provider quirks there.
-- Never assume an embedding size: use `config.EMBEDDING_DIM`.
-- File access only through `documents/storage.ts` (disk or Postgres driver). Hosted instances have no persistent disk. The column is resized and documents re-indexed by `db/migrate.ts` when the model changes.
+- Never assume an embedding size: use `config.EMBEDDING_DIM`. The column is resized and documents re-indexed by `db/migrate.ts` when the model changes.
+- File access only through `documents/storage.ts` (disk or Postgres driver). Hosted instances have no persistent disk.
 - Small local models are less reliable. Don't relax the server-side checks to compensate for a model; fix retrieval or prompts instead.
 
 ## Engineering rules
