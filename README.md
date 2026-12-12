@@ -4,6 +4,8 @@ Sign up, upload your documents, ask questions in plain language. Every answer ci
 
 Stack: Next.js 16 + Tailwind 4 (web), Express 5 + TypeScript (API), Postgres 16 + pgvector (data, vectors, full-text search, queue). Open models through [Ollama](https://ollama.com) by default (`qwen2.5:7b` for answers, `nomic-embed-text` for search), so documents never leave the machine. OpenAI is a config switch away.
 
+**Demo video (2 min):** [docs/demo.mp4](docs/demo.mp4)
+
 **Live demo:** https://docchat-6i8k.onrender.com (free tier: the first visit after 15 idle minutes takes about a minute to wake up). Sign up with any email; accounts are isolated from each other.
 
 ## Run it
